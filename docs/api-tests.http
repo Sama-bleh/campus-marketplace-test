@@ -1,0 +1,257 @@
+### =====================================================================
+### Campus Marketplace - API tests (VS Code "REST Client" extension, as in Lab 7)
+### Click "Send Request" above each block. Run them TOP TO BOTTOM: later tests
+### reuse the token / ids saved by earlier ones (# @name ...).
+###
+### For the cloud: change @baseUrl to your API_URL (infra/.build/vars.sh).
+### Use 2 real accounts with YOUR university domain and change the e-mails below.
+### =====================================================================
+@baseUrl = http://localhost:3000
+@sellerEmail = seller.test@bue.edu.eg
+@buyerEmail = buyer.test@bue.edu.eg
+@password = TestPass123
+
+### T01 health (no database) -> 200
+GET {{baseUrl}}/api/health
+
+### T02 health with database -> 200 (500 = DATABASE_URL problem)
+GET {{baseUrl}}/api/health/db
+
+### ---------------- SERVICE A ----------------
+
+### T03 register WITHOUT Turnstile token -> 403 BOT_CHECK_FAILED
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "name": "No Bot Token", "email": "x@bue.edu.eg", "password": "TestPass123" }
+
+### T04 register with a NON-university e-mail -> 400 (email)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+X-Turnstile-Token: XXXX.DUMMY.TOKEN.XXXX
+
+{ "name": "Gmail User", "email": "someone@gmail.com", "password": "TestPass123" }
+
+### T05 register with a weak password and short name -> 400 with details for both fields
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+X-Turnstile-Token: XXXX.DUMMY.TOKEN.XXXX
+
+{ "name": "A", "email": "weak@bue.edu.eg", "password": "123" }
+
+### T06 register seller -> 201 (409 EMAIL_TAKEN the second time: also a valid test!)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+X-Turnstile-Token: XXXX.DUMMY.TOKEN.XXXX
+
+{ "name": "Test Seller", "email": "{{sellerEmail}}", "password": "{{password}}", "faculty": "Engineering" }
+
+### T07 register buyer -> 201
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+X-Turnstile-Token: XXXX.DUMMY.TOKEN.XXXX
+
+{ "name": "Test Buyer", "email": "{{buyerEmail}}", "password": "{{password}}" }
+
+### T08 login with wrong password -> 401 INVALID_CREDENTIALS
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{sellerEmail}}", "password": "WrongPass999" }
+
+### T09 login seller -> 200 + token
+# @name sellerLogin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{sellerEmail}}", "password": "{{password}}" }
+
+###
+@sellerToken = {{sellerLogin.response.body.token}}
+
+### T10 login buyer -> 200 + token
+# @name buyerLogin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{buyerEmail}}", "password": "{{password}}" }
+
+###
+@buyerToken = {{buyerLogin.response.body.token}}
+
+### T11 profile without token -> 401 AUTH_REQUIRED
+GET {{baseUrl}}/api/users/me
+
+### T12 profile with a FAKE token -> 401 INVALID_TOKEN
+GET {{baseUrl}}/api/users/me
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJoYWNrZXIifQ.fake
+
+### T13 my profile -> 200
+GET {{baseUrl}}/api/users/me
+Authorization: Bearer {{sellerToken}}
+
+### T14 update phone -> 200
+PATCH {{baseUrl}}/api/users/me
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "phone": "+20 100 123 4567" }
+
+### T15 try to make myself admin -> 400 (field not allowed)
+PATCH {{baseUrl}}/api/users/me
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "role": "admin" }
+
+### T16 student calls an admin route -> 403 FORBIDDEN
+GET {{baseUrl}}/api/admin/reports
+Authorization: Bearer {{sellerToken}}
+
+### ---------------- SERVICE B ----------------
+### Creating a listing needs REAL Cloudinary uploads; do that from the website,
+### then copy one listing id here:
+@listingId = PASTE-A-LISTING-ID-FROM-THE-WEBSITE
+
+### T17 create listing with invalid data -> 400 with details
+POST {{baseUrl}}/api/listings
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "title": "x", "description": "short", "price": -5, "category": "cars", "condition": "broken", "images": [] }
+
+### T18 create listing with a FAKE image reference -> 400 invalid image
+POST {{baseUrl}}/api/listings
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "title": "Fake image test", "description": "Trying to attach someone else's image", "price": 10,
+  "category": "other", "condition": "good", "images": [{ "url": "https://evil.example/a.jpg", "publicId": "someone/else" }] }
+
+### T19 search with filters -> 200
+GET {{baseUrl}}/api/listings?q=calc&category=calculators&minPrice=0&maxPrice=1000&sort=price_asc
+Authorization: Bearer {{buyerToken}}
+
+### T20 search minPrice > maxPrice -> 400
+GET {{baseUrl}}/api/listings?minPrice=500&maxPrice=100
+Authorization: Bearer {{buyerToken}}
+
+### T21 SQL injection attempt in search -> 200 with 0 results (no crash, no data leak)
+GET {{baseUrl}}/api/listings?q=' OR '1'='1
+Authorization: Bearer {{buyerToken}}
+
+### T22 listing that does not exist -> 404 LISTING_NOT_FOUND
+GET {{baseUrl}}/api/listings/00000000-0000-4000-8000-000000000000
+Authorization: Bearer {{buyerToken}}
+
+### T23 invalid id -> 400
+GET {{baseUrl}}/api/listings/not-a-uuid
+Authorization: Bearer {{buyerToken}}
+
+### T24 buyer tries to delete seller's listing -> 403 NOT_LISTING_OWNER
+DELETE {{baseUrl}}/api/listings/{{listingId}}
+Authorization: Bearer {{buyerToken}}
+
+### ---------------- SERVICE C ----------------
+
+### T25 seller requests own listing -> 403 OWN_LISTING
+POST {{baseUrl}}/api/requests
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "listingId": "{{listingId}}", "message": "Buying my own thing" }
+
+### T26 buyer sends request -> 201, listing becomes reserved
+# @name newRequest
+POST {{baseUrl}}/api/requests
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "listingId": "{{listingId}}", "message": "Hi! Is it still available?" }
+
+###
+@requestId = {{newRequest.response.body.id}}
+
+### T27 same listing again -> 409 LISTING_RESERVED
+POST {{baseUrl}}/api/requests
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "listingId": "{{listingId}}", "message": "Second try" }
+
+### T28 seller tries to edit the reserved listing -> 409 LISTING_NOT_EDITABLE (Service B rule)
+PUT {{baseUrl}}/api/listings/{{listingId}}
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "title": "New title", "description": "Changed while reserved", "price": 1, "category": "other", "condition": "good", "images": [] }
+
+### T29 seller marks sold while request is pending -> 409 REQUEST_PENDING
+PATCH {{baseUrl}}/api/listings/{{listingId}}/status
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "status": "sold" }
+
+### T30 BUYER tries to accept -> 403 ACTION_NOT_ALLOWED
+PATCH {{baseUrl}}/api/requests/{{requestId}}/status
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "status": "accepted" }
+
+### T31 seller replies in the thread -> 201
+POST {{baseUrl}}/api/requests/{{requestId}}/messages
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "body": "Yes! Meet at the library at 1pm?" }
+
+### T32 read thread -> 200 (2 messages)
+GET {{baseUrl}}/api/requests/{{requestId}}/messages
+Authorization: Bearer {{buyerToken}}
+
+### T33 seller accepts -> 200
+PATCH {{baseUrl}}/api/requests/{{requestId}}/status
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "status": "accepted" }
+
+### T34 seller marks sold -> 200, request becomes "completed"
+PATCH {{baseUrl}}/api/listings/{{listingId}}/status
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "status": "sold" }
+
+### T35 message after completion -> 409 THREAD_CLOSED
+POST {{baseUrl}}/api/requests/{{requestId}}/messages
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "body": "Hello?" }
+
+### T36 report with invalid reason -> 400
+POST {{baseUrl}}/api/reports
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "listingId": "{{listingId}}", "reason": "i-dont-like-it" }
+
+### T37 report -> 201 (409 ALREADY_REPORTED the second time)
+POST {{baseUrl}}/api/reports
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "listingId": "{{listingId}}", "reason": "wrong_category", "note": "This is a test report" }
+
+### T38 my requests (sent) -> 200
+GET {{baseUrl}}/api/requests?type=sent
+Authorization: Bearer {{buyerToken}}
+
+### T39 body that is not JSON -> 400 INVALID_JSON
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ this is not json

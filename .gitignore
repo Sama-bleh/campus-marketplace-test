@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# SECRETS - never commit
+.env
+.env.local
+.env.production
+infra/secrets.json
+
+# build output
+frontend/dist/
+backend/lambda.zip
+backend/.lambda-build/
+infra/.build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
